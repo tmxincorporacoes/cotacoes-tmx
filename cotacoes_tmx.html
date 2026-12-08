@@ -572,19 +572,54 @@ async function salvarOCImportada() {
   fecharModal(); ui.ocId = id; ui.tela = 'oc'; ui.aba = 'itens'; await recarregar(); render();
   aviso('OC salva. Preencha o código do insumo no Obra Prima para o dicionário aprender.');
 }
-function ocManual() {
-  abrirModal('<h2>Nova OC</h2><div class="campos"><label>Número<input type="text" id="mNum"></label><label>Obra<input type="text" id="mObra"></label><label>Data<input type="text" id="mData" placeholder="dd/mm/aaaa"></label></div>'
-    + '<label class="sub">Cole os itens, um por linha: <b>descrição ; quantidade ; unidade ; código no Obra Prima (opcional)</b>. Colar de uma planilha também funciona (colunas separadas por tabulação).</label><textarea id="mItens" placeholder="Engate de PVC 50cm ; 30 ; UN ; 1234"></textarea>'
-    + '<div class="linha"><button class="btn prim" data-acao="oc-manual-salvar">Salvar OC</button><button class="btn" data-acao="fechar-modal">Cancelar</button></div>');
+function ocManual(r) {
+  r = r || {};
+  abrirModal('<h2>Nova OC</h2><div class="campos"><label>Número *<input type="text" id="mNum" value="' + esc(r.numero) + '"></label><label>Obra<input type="text" id="mObra" value="' + esc(r.obra) + '"></label><label>Data<input type="text" id="mData" placeholder="dd/mm/aaaa" value="' + esc(r.data) + '"></label></div>'
+    + '<label class="sub">Cole os itens, um por linha: <b>descrição ; quantidade ; unidade ; código no Obra Prima (opcional)</b>. Colar de uma planilha também funciona (colunas separadas por tabulação).</label><textarea id="mItens" placeholder="Engate de PVC 50cm ; 30 ; UN ; 1234">' + esc(r.texto) + '</textarea>'
+    + '<div class="linha"><button class="btn prim" data-acao="oc-manual-previa">Conferir itens</button><button class="btn" data-acao="fechar-modal">Cancelar</button></div>');
+}
+/** Lê o texto colado. Cada item leva a lista de problemas da sua linha; nada é gravado aqui. */
+function lerItensColados(texto) {
+  return String(texto || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).map((l, k) => {
+    const p = l.split(/\t|;/).map(x => x.trim());
+    const qtd = lerNum(p[1]), problemas = [];
+    if (!p[0]) problemas.push('sem descrição');
+    if (p.length < 2 || p[1] === '') problemas.push('sem quantidade');
+    else if (qtd === '' || !(qtd > 0)) problemas.push('quantidade "' + p[1] + '" não é um número maior que zero');
+    if (p.length > 4 && p.slice(4).some(Boolean)) problemas.push('tem colunas a mais: confira se há ";" dentro da descrição');
+    return { n: k + 1, descricao: p[0] || '', qtd, unidade: (p[2] || 'UN').toUpperCase(), material_id: p[3] || '', linha: l, problemas };
+  });
+}
+function previaOCManual() {
+  const r = { numero: $('mNum').value.trim(), obra: $('mObra').value.trim(), data: $('mData').value.trim(), texto: $('mItens').value };
+  const itens = lerItensColados(r.texto);
+  if (!itens.length) return aviso('Cole pelo menos um item.');
+  const dataISO = r.data ? Leitor.dataISO(r.data) : hoje();
+  const erros = itens.filter(i => i.problemas.length).length, semCod = itens.filter(i => !i.material_id).length;
+  const existe = r.numero && S.ocs.find(o => String(o.numero).trim() === r.numero);
+  const geral = [];
+  if (!r.numero) geral.push({ nivel: 'erro', msg: 'Informe o número da OC.' });
+  if (existe) geral.push({ nivel: 'erro', msg: 'Já existe uma OC com o número ' + r.numero + '. Use outro número.' });
+  if (r.data && !dataISO) geral.push({ nivel: 'erro', msg: 'A data "' + r.data + '" não está no formato dd/mm/aaaa.' });
+  if (erros) geral.push({ nivel: 'erro', msg: erros + ' linha(s) com problema, marcadas na tabela. Volte e corrija antes de salvar.' });
+  if (semCod) geral.push({ nivel: 'aviso', msg: semCod + ' item(ns) sem código do Obra Prima. Pode salvar e preencher depois na aba Itens da OC.' });
+  const bloqueado = geral.some(g => g.nivel === 'erro');
+  ui.rascunho = { tipo: 'oc-manual', r, itens, dataISO };
+  abrirModal('<h2>Confira a OC antes de salvar</h2><div class="sub">OC <b>' + esc(r.numero || '—') + '</b> · ' + esc(r.obra || 'obra não informada') + ' · ' + (dataISO ? dataBR(dataISO) : esc(r.data)) + (r.data ? '' : ' (hoje)') + '</div>'
+    + '<div class="rolagem" style="max-height:38vh"><table><thead><tr><th>#</th><th>Descrição</th><th>Qtd.</th><th>Un.</th><th>Código Obra Prima</th><th>Problema</th></tr></thead><tbody>'
+    + itens.map(i => '<tr><td class="mono">' + i.n + '</td><td>' + esc(i.descricao || i.linha) + '</td><td class="mono">' + (i.qtd === '' ? '—' : esc(dec(i.qtd))) + '</td><td>' + esc(i.unidade) + '</td><td class="mono">' + esc(i.material_id || '—') + '</td><td>' + (i.problemas.length ? '<span class="chip erro">' + esc(i.problemas.join('; ')) + '</span>' : '') + '</td></tr>').join('')
+    + '</tbody></table></div>'
+    + '<div class="sub">' + itens.length + ' itens</div>'
+    + (geral.length ? '<ul class="alertas">' + geral.map(g => '<li class="' + g.nivel + '"><b>' + (g.nivel === 'erro' ? 'Corrigir' : 'Atenção') + '</b><span>' + esc(g.msg) + '</span></li>').join('') + '</ul>' : '')
+    + '<div class="linha">' + (bloqueado ? '' : '<button class="btn prim" data-acao="oc-manual-salvar">Salvar OC</button>') + '<button class="btn' + (bloqueado ? ' prim' : '') + '" data-acao="oc-manual-voltar">Voltar e corrigir</button><button class="btn" data-acao="fechar-modal">Cancelar</button></div>');
 }
 async function salvarOCManual() {
+  const rs = ui.rascunho;
+  if (!rs || rs.tipo !== 'oc-manual') return aviso('Confira os itens antes de salvar.');
   try {
-    const itens = $('mItens').value.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map((l, k) => {
-      const p = l.split(/\t|;/).map(x => x.trim());
-      return { n: k + 1, descricao: p[0], qtd: lerNum(p[1]), unidade: p[2] || 'UN', material_id: p[3] || '' };
-    });
-    const { id } = await Banco.salvarOC({ oc: { numero: $('mNum').value, obra: $('mObra').value, data: Leitor.dataISO($('mData').value) || hoje(), status: 'aberta', cond_pgto: '', previsao_entrega: '' }, itens });
+    const { id } = await Banco.salvarOC({ oc: { numero: rs.r.numero, obra: rs.r.obra, data: rs.dataISO || hoje(), status: 'aberta', cond_pgto: '', previsao_entrega: '' }, itens: rs.itens.map(i => ({ n: i.n, descricao: i.descricao, qtd: i.qtd, unidade: i.unidade, material_id: i.material_id })) });
     fecharModal(); ui.ocId = id; ui.tela = 'oc'; ui.aba = 'mapa'; await recarregar(); render();
+    aviso('OC salva com ' + rs.itens.length + ' itens.');
   } catch (e) { aviso(e.message); }
 }
 
@@ -822,6 +857,8 @@ document.addEventListener('click', async e => {
     else if (a === 'conexao-criar-abas') await salvarConexao(true);
     else if (a === 'oc-importar') { $('arqOC').value = ''; $('arqOC').click(); }
     else if (a === 'oc-manual') ocManual();
+    else if (a === 'oc-manual-previa') previaOCManual();
+    else if (a === 'oc-manual-voltar') ocManual(ui.rascunho && ui.rascunho.r);
     else if (a === 'oc-manual-salvar') await salvarOCManual();
     else if (a === 'oc-salvar-importada') await salvarOCImportada();
     else if (a === 'oc-padrao') {
